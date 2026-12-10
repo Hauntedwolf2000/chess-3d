@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useProgress } from '@react-three/drei';
 import { useGame } from '../game/store.js';
 import { THEMES } from '../game/themes.js';
 import OnlinePanel from './OnlinePanel.jsx';
@@ -16,6 +17,11 @@ function Segmented({ options, value, onChange, label }) {
       ))}
     </div>
   );
+}
+
+function Loading() {
+  const { active, progress } = useProgress();
+  return active ? <div className="loading" role="status">Gathering the armies… {Math.round(progress)}%</div> : null;
 }
 
 function PlayerCard({ color, name }) {
@@ -83,7 +89,7 @@ export default function Hud() {
   const them = me === 'w' ? 'b' : 'w';
   const names = ai ? { w: 'You', b: 'Computer' }
     : online ? { [me]: 'You', [them]: 'Friend' }
-      : { w: 'White', b: 'Black' };
+      : { w: 'Blue Kingdom', b: 'Red Kingdom' };
   const connected = online && s.net.phase === 'connected';
   const status = connected && !s.over
     ? `${s.turn === me ? 'Your turn' : "Friend's turn"}${s.checkSquare ? ' · Check' : ''}`
@@ -110,6 +116,7 @@ export default function Hud() {
             <button className="primary" onClick={s.newGame} disabled={online && me === 'b'}>New game</button>
             <button onClick={s.undo} disabled={online || s.history.length === 0}>Undo</button>
             <button onClick={s.flip}>Flip</button>
+            <button onClick={s.toggleBadges} aria-pressed={s.badges}>{s.badges ? 'Hide icons' : 'Show icons'}</button>
             <button onClick={s.toggleSound} aria-pressed={s.soundOn}>{s.soundOn ? 'Sound on' : 'Sound off'}</button>
           </div>
 
@@ -120,6 +127,8 @@ export default function Hud() {
           <Segmented label="Theme" value={s.theme} onChange={s.setTheme} options={Object.entries(THEMES).map(([k, t]) => [k, t.name])} />
         </aside>
       )}
+
+      <Loading />
 
       <p className="hint">Drag to rotate · Scroll to zoom</p>
 

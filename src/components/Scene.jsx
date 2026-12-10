@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Environment, Lightformer, OrbitControls, PerformanceMonitor } from '@react-three/drei';
 import * as THREE from 'three';
 import Board from './Board.jsx';
-import Piece from './Piece.jsx';
+import Warrior from './Warrior.jsx';
+import Effects from './Effects.jsx';
 import { useGame } from '../game/store.js';
 import { THEMES } from '../game/themes.js';
 
@@ -19,56 +20,39 @@ function FitCamera() {
   return null;
 }
 
-// Shadows are only redrawn when something moves, which saves a full render pass.
-function StillShadows() {
-  const gl = useThree((s) => s.gl);
-  const frames = useRef(0);
-  useEffect(() => {
-    gl.shadowMap.autoUpdate = false;
-    return () => {
-      gl.shadowMap.autoUpdate = true;
-    };
-  }, [gl]);
-  useFrame(() => {
-    if (frames.current < 10) {
-      frames.current++;
-      gl.shadowMap.needsUpdate = true;
-    }
-  });
-  return null;
-}
-
 // Board and pieces turn together when the view is flipped.
 function Table({ theme }) {
   const ref = useRef();
   const pieces = useGame((s) => s.pieces);
   const flipped = useGame((s) => s.flipped);
 
-  useFrame(({ gl }, delta) => {
+  useFrame((_, delta) => {
     const target = flipped ? Math.PI : 0;
     const current = ref.current.rotation.y;
     if (current === target) return;
     const next = THREE.MathUtils.damp(current, target, 6, Math.min(delta, 0.05));
     ref.current.rotation.y = Math.abs(next - target) < 0.001 ? target : next;
-    gl.shadowMap.needsUpdate = true;
   });
 
   return (
     <group ref={ref}>
       <Board theme={theme} />
-      {pieces.map((p) => (
-        <Piece key={p.id} piece={p} />
-      ))}
+      <Suspense fallback={null}>
+        {pieces.map((p) => (
+          <Warrior key={p.id} piece={p} />
+        ))}
+      </Suspense>
+      <Effects />
     </group>
   );
 }
 
 export default function Scene() {
   const theme = THEMES[useGame((s) => s.theme)];
-  const [dpr, setDpr] = useState(() => Math.min(window.devicePixelRatio, 1.5));
+  const [dpr, setDpr] = useState(() => Math.min(window.devicePixelRatio, 1.25));
 
   return (
-    <Canvas shadows="percentage" dpr={dpr} camera={{ position: [0, 11, 9], fov: 40 }} gl={{ powerPreference: 'high-performance' }}
+    <Canvas dpr={dpr} camera={{ position: [0, 12, 8.5], fov: 40 }} gl={{ powerPreference: 'high-performance' }}
       onCreated={(state) => {
         if (import.meta.env.DEV) window.__three = state;
       }}
@@ -83,14 +67,6 @@ export default function Scene() {
         position={[5, 10, 5]}
         intensity={2}
         color="#fff0dc"
-        castShadow
-        shadow-mapSize={[2048, 2048]}
-        shadow-camera-left={-7}
-        shadow-camera-right={7}
-        shadow-camera-top={7}
-        shadow-camera-bottom={-7}
-        shadow-bias={-0.0004}
-        shadow-normalBias={0.02}
       />
       <directionalLight position={[-7, 4, -6]} intensity={0.7} color="#9fc0ff" />
 
@@ -104,7 +80,7 @@ export default function Scene() {
 
       <Table theme={theme} />
 
-      <mesh rotation-x={-Math.PI / 2} position-y={-0.49} receiveShadow raycast={() => null}>
+      <mesh rotation-x={-Math.PI / 2} position-y={-0.49} raycast={() => null}>
         <circleGeometry args={[30, 48]} />
         <meshStandardMaterial color={theme.frame} roughness={0.95} />
       </mesh>
@@ -119,7 +95,6 @@ export default function Scene() {
         maxPolarAngle={Math.PI / 2.3}
       />
       <FitCamera />
-      <StillShadows />
     </Canvas>
   );
 }

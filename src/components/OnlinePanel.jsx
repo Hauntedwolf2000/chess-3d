@@ -61,7 +61,7 @@ export default function OnlinePanel() {
         </>
       )}
       {net.phase === 'connected' && (
-        <p className="live">● Connected to room {net.room}. You play {isHost ? 'White' : 'Black'}.</p>
+        <p className="live">● Connected to room {net.room}. You lead the {isHost ? 'Blue' : 'Red'} Kingdom.</p>
       )}
       {net.phase === 'lost' && (
         <>

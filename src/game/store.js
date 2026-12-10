@@ -18,9 +18,9 @@ const initialPieces = () =>
     .map((p) => ({ id: `${p.color}${p.type}-${p.square}`, ...p, captured: false }));
 
 function describe() {
-  const side = chess.turn() === 'w' ? 'White' : 'Black';
-  const other = side === 'White' ? 'Black' : 'White';
-  if (chess.isCheckmate()) return { over: true, status: `Checkmate: ${other} wins` };
+  const side = chess.turn() === 'w' ? 'Blue' : 'Red';
+  const other = side === 'Blue' ? 'Red' : 'Blue';
+  if (chess.isCheckmate()) return { over: true, status: `Checkmate: ${other} kingdom wins` };
   if (chess.isStalemate()) return { over: true, status: 'Draw by stalemate' };
   if (chess.isThreefoldRepetition()) return { over: true, status: 'Draw by repetition' };
   if (chess.isInsufficientMaterial()) return { over: true, status: 'Draw: not enough material' };
@@ -40,12 +40,20 @@ const snapshot = () => ({
   ...describe(),
 });
 
+let searching = false;
+
 function cancelAi() {
   requestId++;
   clearTimeout(aiTimer);
-  worker?.terminate();
-  worker = null;
+  // The worker is kept alive between moves; only stop it mid-search.
+  if (searching) {
+    worker.terminate();
+    worker = null;
+    searching = false;
+  }
 }
+
+const startWorker = () => (worker ??= new Worker(new URL('./ai.worker.js', import.meta.url), { type: 'module' }));
 
 const freshGame = () => ({
   pieces: initialPieces(),
@@ -115,6 +123,7 @@ export const useGame = create((set, get) => {
     level: 'medium',
     theme: 'marble',
     soundOn: true,
+    badges: true,
     flipped: false,
     myColor: 'w',
     net: offline,
@@ -172,11 +181,17 @@ export const useGame = create((set, get) => {
           ? { from: `a${rank}`, to: `d${rank}` }
           : null;
 
+      const attacker = before.find((p) => !p.captured && p.square === move.from);
+      const victim = move.captured ? before.find((p) => !p.captured && p.square === capturedSquare) : null;
+
+      // `strike` and `killer` tell the 3D warriors to act out the fight.
       const pieces = before.map((p) => {
-        if (p.captured) return p;
-        if (p.square === move.from) return { ...p, square: move.to, type: move.promotion ?? p.type };
-        if (move.captured && p.square === capturedSquare) return { ...p, captured: true };
-        if (rook && p.square === rook.from) return { ...p, square: rook.to };
+        if (p === attacker) {
+          const strike = victim && !silent ? { id: victim.id, square: capturedSquare } : null;
+          return { ...p, square: move.to, type: move.promotion ?? p.type, strike };
+        }
+        if (p === victim) return { ...p, captured: true, killer: silent ? null : attacker.id };
+        if (!p.captured && rook && p.square === rook.from) return { ...p, square: rook.to, strike: null };
         return p;
       });
 
@@ -187,27 +202,31 @@ export const useGame = create((set, get) => {
       }
       if (silent) return;
       const { over } = get();
-      get().play(over ? 'end' : chess.isCheck() ? 'check' : move.captured ? 'capture' : 'move');
-      get().maybeAiMove();
+      // A capture makes its own noise when the blow lands.
+      if (over) get().play('end');
+      else if (chess.isCheck()) get().play('check');
+      else if (!move.captured) get().play('move');
+      get().maybeAiMove(move.captured ? 1600 : 500);
     },
 
-    maybeAiMove() {
+    maybeAiMove(delay) {
       const { mode, level, over } = get();
       if (mode !== 'ai' || over || chess.turn() !== 'b') return;
       cancelAi();
       const id = requestId;
       set({ thinking: true });
-      // Short pause so the player's piece finishes moving first.
-      aiTimer = setTimeout(() => {
-        worker = new Worker(new URL('./ai.worker.js', import.meta.url), { type: 'module' });
-        worker.onmessage = ({ data }) => {
-          if (data.id !== requestId) return;
-          cancelAi();
+      // Think while the player's piece is still moving, so there is no extra wait.
+      const started = performance.now();
+      searching = true;
+      startWorker().onmessage = ({ data }) => {
+        if (data.id !== requestId) return;
+        searching = false;
+        aiTimer = setTimeout(() => {
           set({ thinking: false });
           get().makeMove(data.move);
-        };
-        worker.postMessage({ id, fen: chess.fen(), level });
-      }, 800);
+        }, Math.max(0, delay - (performance.now() - started)));
+      };
+      worker.postMessage({ id, fen: chess.fen(), level });
     },
 
     undo() {
@@ -223,7 +242,7 @@ export const useGame = create((set, get) => {
       if (get().mode === 'ai' && chess.turn() === 'b' && snapshots.length) step();
       const last = chess.history({ verbose: true }).at(-1);
       set({
-        pieces,
+        pieces: pieces.map((p) => ({ ...p, strike: null })),
         selected: null,
         targets: [],
         promotion: null,
@@ -271,9 +290,12 @@ export const useGame = create((set, get) => {
 
     setLevel: (level) => set({ level }),
     setTheme: (theme) => set({ theme }),
+    toggleBadges: () => set((s) => ({ badges: !s.badges })),
     toggleSound: () => set((s) => ({ soundOn: !s.soundOn })),
     flip: () => set((s) => ({ flipped: !s.flipped })),
   };
 });
+
+startWorker(); // load it up front so the first reply is instant
 
 if (import.meta.env.DEV) window.__game = useGame;

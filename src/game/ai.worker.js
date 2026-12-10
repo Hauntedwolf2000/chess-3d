@@ -7,9 +7,9 @@ const VALUE = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 0 };
 const MATE = 100000;
 
 const LEVELS = {
-  easy: { depth: 1, time: 500, noise: 120 },
-  medium: { depth: 2, time: 1500, noise: 20 },
-  hard: { depth: 4, time: 3500, noise: 0 },
+  easy: { depth: 1, time: 150, noise: 120 },
+  medium: { depth: 2, time: 450, noise: 20 },
+  hard: { depth: 4, time: 1400, noise: 0 },
 };
 
 const TIMEOUT = Symbol('timeout');

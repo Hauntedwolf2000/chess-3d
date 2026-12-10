@@ -48,7 +48,7 @@ export default function Board({ theme }) {
         <meshStandardMaterial color={theme.frame} roughness={0.45} metalness={0.2} />
       </RoundedBox>
 
-      <mesh rotation-x={-Math.PI / 2} receiveShadow onClick={onClick}>
+      <mesh rotation-x={-Math.PI / 2} onClick={onClick}>
         <planeGeometry args={[BOARD_SIZE, BOARD_SIZE]} />
         <meshStandardMaterial map={texture} roughness={0.4} metalness={0.1} />
       </mesh>
