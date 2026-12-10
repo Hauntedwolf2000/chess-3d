@@ -1,0 +1,15 @@
+The files in this folder are adapted from the art of 0 A.D.
+Original author: Wildfire Games, http://www.wildfiregames.com/
+Source: https://github.com/0ad/0ad (binaries/data/mods/public/art)
+
+Licensed under Creative Commons Attribution-ShareAlike 3.0:
+http://creativecommons.org/licenses/by-sa/3.0/
+
+Changes made: converted from COLLADA to glTF, animations selected and
+compressed, textures resized and dyed in two team colours, and the emblem on
+the saddle cloth replaced with a sun disc.
+
+These adapted files are released under the same licence.
+
+The recordings in ../sounds are unmodified 0 A.D. audio, also by Wildfire Games
+under CC BY-SA 3.0.
