@@ -1,11 +1,10 @@
-// Impact sparks and spell bolts.
+// Sparks from clashing steel, and the jolt of a heavy blow.
 import { useEffect, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { burst, effects } from '../game/combat.js';
+import { effects } from '../game/combat.js';
 
 const SPARKS = 36;
-const orbGeometry = new THREE.SphereGeometry(0.13, 16, 12);
 
 function makeBurst({ position, color }) {
   const points = new Float32Array(SPARKS * 3);
@@ -21,18 +20,6 @@ function makeBurst({ position, color }) {
   return { object, velocity, age: 0 };
 }
 
-function makeBolt({ from, to, color, onHit }) {
-  const object = new THREE.Mesh(orbGeometry, new THREE.MeshBasicMaterial({ color }));
-  const halo = new THREE.Mesh(
-    orbGeometry,
-    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending }),
-  );
-  halo.scale.setScalar(2.2);
-  object.add(halo);
-  object.position.set(...from);
-  return { object, from: new THREE.Vector3(...from), to: new THREE.Vector3(...to), color, onHit, age: 0 };
-}
-
 function dispose(object) {
   object.removeFromParent();
   object.traverse((o) => {
@@ -43,38 +30,19 @@ function dispose(object) {
 
 export default function Effects() {
   const group = useRef();
-  const live = useRef({ bursts: [], bolts: [] });
+  const live = useRef({ bursts: [] });
 
   useEffect(
     () => () => {
       Object.values(live.current).flat().forEach((e) => dispose(e.object));
-      live.current = { bursts: [], bolts: [] };
+      live.current = { bursts: [] };
     },
     [],
   );
 
   useFrame((_, frameDelta) => {
     const delta = Math.min(frameDelta, 0.05);
-    const { bursts, bolts } = live.current;
-
-    for (const spec of effects.bolts.splice(0)) {
-      const b = makeBolt(spec);
-      bolts.push(b);
-      group.current.add(b.object);
-    }
-    for (let i = bolts.length - 1; i >= 0; i--) {
-      const b = bolts[i];
-      b.age += delta;
-      const t = Math.min(1, b.age / 0.35);
-      b.object.position.lerpVectors(b.from, b.to, t);
-      b.object.position.y += Math.sin(Math.PI * t) * 0.4;
-      if (t === 1) {
-        burst(b.to.toArray(), b.color);
-        b.onHit();
-        dispose(b.object);
-        bolts.splice(i, 1);
-      }
-    }
+    const { bursts } = live.current;
 
     for (const spec of effects.bursts.splice(0)) {
       const b = makeBurst(spec);
@@ -96,6 +64,8 @@ export default function Effects() {
         bursts.splice(i, 1);
       }
     }
+
+    effects.slow = Math.max(0, effects.slow - delta);
 
     // Brief jolt of the table when a blow lands.
     effects.shake = Math.max(0, effects.shake - delta * 0.35);

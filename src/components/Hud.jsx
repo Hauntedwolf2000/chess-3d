@@ -85,15 +85,19 @@ export default function Hud() {
   const [open, setOpen] = useState(() => window.innerWidth > 860);
   const ai = s.mode === 'ai';
   const online = s.mode === 'online';
-  const me = online ? s.myColor : 'w';
+  const watching = online && s.watching;
+  const me = online && !watching ? s.myColor : 'w';
   const them = me === 'w' ? 'b' : 'w';
   const names = ai ? { w: 'You', b: 'Computer' }
-    : online ? { [me]: 'You', [them]: 'Friend' }
+    : online && !watching ? { [me]: 'You', [them]: 'Friend' }
       : { w: 'Blue Kingdom', b: 'Red Kingdom' };
   const connected = online && s.net.phase === 'connected';
-  const status = connected && !s.over
-    ? `${s.turn === me ? 'Your turn' : "Friend's turn"}${s.checkSquare ? ' · Check' : ''}`
-    : online && !connected && !s.over ? 'Waiting for friend' : s.status;
+  const guest = online && (watching || me === 'b'); // only the host can restart
+  let status = s.status;
+  if (watching && !s.over) status = connected ? `Watching · ${s.status}` : s.net.phase === 'lost' ? 'Game ended' : 'Joining the audience…';
+  else if (online && !s.over) {
+    status = connected ? `${s.turn === me ? 'Your turn' : "Friend's turn"}${s.checkSquare ? ' · Check' : ''}` : 'Waiting for friend';
+  }
 
   return (
     <>
@@ -113,7 +117,7 @@ export default function Hud() {
           <PlayerCard color={me} name={names[me]} />
 
           <div className="actions">
-            <button className="primary" onClick={s.newGame} disabled={online && me === 'b'}>New game</button>
+            <button className="primary" onClick={s.newGame} disabled={guest}>New game</button>
             <button onClick={s.undo} disabled={online || s.history.length === 0}>Undo</button>
             <button onClick={s.flip}>Flip</button>
             <button onClick={s.toggleBadges} aria-pressed={s.badges}>{s.badges ? 'Hide icons' : 'Show icons'}</button>
@@ -125,6 +129,10 @@ export default function Hud() {
             <Segmented label="Difficulty" value={s.level} onChange={s.setLevel} options={[['easy', 'Easy'], ['medium', 'Medium'], ['hard', 'Hard']]} />
           )}
           <Segmented label="Theme" value={s.theme} onChange={s.setTheme} options={Object.entries(THEMES).map(([k, t]) => [k, t.name])} />
+          <p className="credit">
+            Warriors, animals and sounds: <a href="https://play0ad.com" target="_blank" rel="noreferrer">0 A.D.</a> by Wildfire Games,{' '}
+            <a href="https://creativecommons.org/licenses/by-sa/3.0/" target="_blank" rel="noreferrer">CC BY-SA 3.0</a>
+          </p>
         </aside>
       )}
 
@@ -151,7 +159,7 @@ export default function Hud() {
       {s.over && (
         <div className="banner">
           <h2>{s.status}</h2>
-          {online && me === 'b' ? (
+          {guest ? (
             <p>Waiting for the host to start again…</p>
           ) : (
             <button className="primary" onClick={s.newGame}>Play again</button>

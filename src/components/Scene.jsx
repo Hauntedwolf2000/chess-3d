@@ -5,17 +5,21 @@ import * as THREE from 'three';
 import Board from './Board.jsx';
 import Warrior from './Warrior.jsx';
 import Effects from './Effects.jsx';
+import Blood from './Blood.jsx';
+import Battlefield, { HORIZON } from './Battlefield.jsx';
 import { useGame } from '../game/store.js';
 import { THEMES } from '../game/themes.js';
 
-// Pull the camera back on narrow screens so the whole board stays visible.
+// Pull the camera back on narrow screens so the whole board stays visible, and
+// set the board low in the frame to leave room for the mountains.
 function FitCamera() {
   const camera = useThree((s) => s.camera);
   const size = useThree((s) => s.size);
   useEffect(() => {
     const aspect = size.width / size.height;
-    const distance = aspect < 1.3 ? 14 * Math.min(2.1, 1.3 / aspect) : 14;
+    const distance = aspect < 1.3 ? 13 * Math.min(2.1, 1.3 / aspect) : 13;
     camera.position.setLength(distance);
+    camera.setViewOffset(size.width, size.height, 0, -size.height * 0.22, size.width, size.height);
   }, [camera, size.width, size.height]);
   return null;
 }
@@ -43,6 +47,7 @@ function Table({ theme }) {
         ))}
       </Suspense>
       <Effects />
+      <Blood />
     </group>
   );
 }
@@ -52,20 +57,19 @@ export default function Scene() {
   const [dpr, setDpr] = useState(() => Math.min(window.devicePixelRatio, 1.25));
 
   return (
-    <Canvas dpr={dpr} camera={{ position: [0, 12, 8.5], fov: 40 }} gl={{ powerPreference: 'high-performance' }}
+    <Canvas dpr={dpr} camera={{ position: [0, 5.6, 11.8], fov: 46 }} gl={{ powerPreference: 'high-performance' }}
       onCreated={(state) => {
         if (import.meta.env.DEV) window.__three = state;
       }}
     >
       {/* Lower the resolution automatically on machines that can't keep up. */}
       <PerformanceMonitor onDecline={() => setDpr((d) => Math.max(0.75, d - 0.25))} />
-      <color attach="background" args={[theme.background]} />
-      <fog attach="fog" args={[theme.background, 34, 60]} />
+      <fog attach="fog" args={[HORIZON, 42, 150]} />
 
-      <hemisphereLight args={['#dfe8ff', '#3a2a1c', 0.7]} />
+      <hemisphereLight args={['#eef3ff', '#6b5540', 1.3]} />
       <directionalLight
         position={[5, 10, 5]}
-        intensity={2}
+        intensity={2.5}
         color="#fff0dc"
       />
       <directionalLight position={[-7, 4, -6]} intensity={0.7} color="#9fc0ff" />
@@ -80,10 +84,7 @@ export default function Scene() {
 
       <Table theme={theme} />
 
-      <mesh rotation-x={-Math.PI / 2} position-y={-0.49} raycast={() => null}>
-        <circleGeometry args={[30, 48]} />
-        <meshStandardMaterial color={theme.frame} roughness={0.95} />
-      </mesh>
+      <Battlefield />
 
       <OrbitControls
         makeDefault

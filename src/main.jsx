@@ -4,10 +4,13 @@ import App from './App.jsx';
 import './styles.css';
 import { useGame } from './game/store.js';
 
-// An invite link (?room=123456) joins that room straight away.
-const room = new URLSearchParams(location.search).get('room');
-if (room) {
-  useGame.getState().join(room);
+// An invite link joins straight away: ?room=123456 to play, ?watch=123456 to watch.
+const query = new URLSearchParams(location.search);
+const room = query.get('room');
+const watch = query.get('watch');
+if (room || watch) {
+  if (room) useGame.getState().join(room);
+  else useGame.getState().watch(watch);
   history.replaceState(null, '', location.pathname);
 }
 

@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { Chess } from 'chess.js';
-import { sounds } from './sound.js';
-import { hostRoom, joinRoom, leaveRoom, sendToFriend } from './online.js';
+import { setSoundEnabled, sounds } from './sound.js';
+import { hostRoom, joinRoom, leaveRoom, sendToAudience, sendToFriend, watchRoom } from './online.js';
 
 const chess = new Chess();
 let worker = null;
@@ -65,7 +65,8 @@ const freshGame = () => ({
 });
 
 // phase: idle | opening | waiting | joining | connected | lost
-const offline = { phase: 'idle', room: '', error: '' };
+// watch: the audience code. viewers: how many are watching (known to the host).
+const offline = { phase: 'idle', room: '', watch: '', viewers: 0, error: '' };
 
 export const useGame = create((set, get) => {
   function resetBoard() {
@@ -75,18 +76,29 @@ export const useGame = create((set, get) => {
     set({ ...freshGame(), ...snapshot() });
   }
 
-  const sendBoard = () =>
-    sendToFriend({
-      type: 'sync',
-      moves: chess.history({ verbose: true }).map(({ from, to, promotion }) => ({ from, to, promotion })),
-    });
+  const board = () => ({
+    type: 'sync',
+    watch: get().net.watch,
+    moves: chess.history({ verbose: true }).map(({ from, to, promotion }) => ({ from, to, promotion })),
+  });
+  const sendBoard = () => sendToFriend(board());
+  const updateNet = (changes) => set((s) => ({ net: { ...s.net, ...changes } }));
 
   // What to do when things happen on the network. The host plays White and owns
   // the game; a friend who drops can rejoin and receives the current board.
-  const handlers = (isHost) => ({
-    ready: (room) => set({ net: { phase: 'waiting', room, error: '' } }),
+  // role: 'host' | 'guest' (the opponent) | 'viewer' (the audience)
+  const handlers = (role) => {
+    const isHost = role === 'host';
+    return {
+    ready: (room) => updateNet({ phase: 'waiting', room, error: '' }),
+    audienceReady: (watch) => {
+      updateNet({ watch });
+      sendBoard(); // tells an opponent who is already seated
+    },
+    viewers: (viewers) => updateNet({ viewers }),
+    board,
     connected: () => {
-      set((s) => ({ net: { ...s.net, phase: 'connected', error: '' } }));
+      updateNet({ phase: 'connected', error: '' });
       if (isHost) sendBoard();
     },
     data: (message) => {
@@ -99,11 +111,13 @@ export const useGame = create((set, get) => {
           if (isHost) sendBoard(); // boards disagree, so resend ours
         }
       } else if (message?.type === 'sync' && !isHost) {
+        if (message.watch) updateNet({ watch: message.watch });
         resetBoard();
         message.moves.forEach((m) => get().makeMove(m, { remote: true, silent: true }));
       } else if (message?.type === 'full') {
         leaveRoom();
-        set({ net: { ...offline, error: 'That room already has two players.' } });
+        const error = role === 'viewer' ? 'The audience is full.' : 'That room already has two players. Ask for the audience code to watch.';
+        set({ watching: false, net: { ...offline, error } });
       }
     },
     disconnected: () =>
@@ -111,10 +125,15 @@ export const useGame = create((set, get) => {
         selected: null,
         targets: [],
         promotion: null,
-        net: { ...s.net, phase: isHost ? 'waiting' : 'lost', error: 'Your friend disconnected.' },
+        net: {
+          ...s.net,
+          phase: isHost ? 'waiting' : 'lost',
+          error: role === 'viewer' ? 'The host left the game.' : 'Your friend disconnected.',
+        },
       })),
-    error: (error) => set({ net: { ...offline, error } }),
-  });
+    error: (error) => set({ watching: false, myColor: 'w', flipped: false, net: { ...offline, error } }),
+    };
+  };
 
   return {
     ...freshGame(),
@@ -125,11 +144,12 @@ export const useGame = create((set, get) => {
     soundOn: true,
     badges: true,
     flipped: false,
-    myColor: 'w',
+    myColor: 'w', // null while watching
+    watching: false,
     net: offline,
 
-    play(name) {
-      if (get().soundOn) sounds[name]();
+    play(name, seconds) {
+      if (get().soundOn) sounds[name](seconds);
     },
 
     canMove() {
@@ -197,16 +217,17 @@ export const useGame = create((set, get) => {
 
       set({ pieces, selected: null, targets: [], lastMove: { from: move.from, to: move.to }, ...snapshot() });
 
-      if (get().mode === 'online' && !remote) {
-        sendToFriend({ type: 'move', move: { from: move.from, to: move.to, promotion: move.promotion } });
+      if (get().mode === 'online' && !silent) {
+        const message = { type: 'move', move: { from: move.from, to: move.to, promotion: move.promotion } };
+        if (!remote) sendToFriend(message);
+        sendToAudience(message); // only a host has an audience
       }
       if (silent) return;
       const { over } = get();
       // A capture makes its own noise when the blow lands.
       if (over) get().play('end');
       else if (chess.isCheck()) get().play('check');
-      else if (!move.captured) get().play('move');
-      get().maybeAiMove(move.captured ? 1600 : 500);
+      get().maybeAiMove(move.captured ? 2400 : 500);
     },
 
     maybeAiMove(delay) {
@@ -254,22 +275,25 @@ export const useGame = create((set, get) => {
 
     newGame() {
       const { mode, myColor } = get();
-      if (mode === 'online' && myColor === 'b') return; // only the host restarts
+      if (mode === 'online' && myColor !== 'w') return; // only the host restarts
       resetBoard();
-      if (mode === 'online') sendBoard();
+      if (mode === 'online') {
+        sendBoard();
+        sendToAudience(board());
+      }
     },
 
     setMode(mode) {
       if (mode === get().mode) return;
       leaveRoom();
-      set({ mode, flipped: false, myColor: 'w', net: offline });
+      set({ mode, flipped: false, myColor: 'w', watching: false, net: offline });
       resetBoard();
     },
 
     host() {
       resetBoard();
-      set({ mode: 'online', myColor: 'w', flipped: false, net: { ...offline, phase: 'opening' } });
-      hostRoom(handlers(true));
+      set({ mode: 'online', myColor: 'w', watching: false, flipped: false, net: { ...offline, phase: 'opening' } });
+      hostRoom(handlers('host'));
     },
 
     join(room) {
@@ -278,20 +302,34 @@ export const useGame = create((set, get) => {
         return;
       }
       resetBoard();
-      set({ mode: 'online', myColor: 'b', flipped: true, net: { ...offline, phase: 'joining', room } });
-      joinRoom(room, handlers(false));
+      set({ mode: 'online', myColor: 'b', watching: false, flipped: true, net: { ...offline, phase: 'joining', room } });
+      joinRoom(room, handlers('guest'));
+    },
+
+    watch(code) {
+      if (!/^\d{6}$/.test(code)) {
+        set({ net: { ...offline, error: 'Audience codes have 6 digits.' } });
+        return;
+      }
+      resetBoard();
+      set({ mode: 'online', myColor: null, watching: true, flipped: false, net: { ...offline, phase: 'joining', watch: code } });
+      watchRoom(code, handlers('viewer'));
     },
 
     leave() {
       leaveRoom();
-      set({ net: offline, myColor: 'w', flipped: false });
+      set({ net: offline, myColor: 'w', watching: false, flipped: false });
       resetBoard();
     },
 
     setLevel: (level) => set({ level }),
     setTheme: (theme) => set({ theme }),
     toggleBadges: () => set((s) => ({ badges: !s.badges })),
-    toggleSound: () => set((s) => ({ soundOn: !s.soundOn })),
+    toggleSound: () => {
+      const soundOn = !get().soundOn;
+      setSoundEnabled(soundOn);
+      set({ soundOn });
+    },
     flip: () => set((s) => ({ flipped: !s.flipped })),
   };
 });

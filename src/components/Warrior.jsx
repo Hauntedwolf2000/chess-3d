@@ -1,14 +1,13 @@
 import { memo, useEffect, useMemo, useRef } from 'react';
-import { createPortal, useFrame } from '@react-three/fiber';
-import { useGLTF } from '@react-three/drei';
+import { useFrame } from '@react-three/fiber';
+import { useGLTF, useTexture } from '@react-three/drei';
 import * as THREE from 'three';
-import { createWarrior, KINGDOMS, modelUrl, MODELS } from '../game/roster.js';
-import { createMount } from '../game/mounts.js';
-import { bolt, burst, shake, warriors } from '../game/combat.js';
+import { createWarrior, KINGDOMS, textureUrls, UNITS, unitUrl } from '../game/roster.js';
+import { bleed, burst, effects, shake, warriors } from '../game/combat.js';
 import { squareToXZ } from '../game/coords.js';
 import { useGame } from '../game/store.js';
 
-const URLS = MODELS.map(modelUrl);
+const URLS = UNITS.map(unitUrl);
 const SYMBOL = { p: '♟', n: '♞', b: '♝', r: '♜', q: '♛', k: '♚' };
 const ARMY = { w: KINGDOMS.w.color, b: KINGDOMS.b.color };
 
@@ -71,20 +70,22 @@ function plan(from, to, type, spec, strike) {
   const travel = (a, b) => {
     const distance = a.distanceTo(b);
     if (distance < 0.05) return [];
-    if (type === 'n') return [{ kind: 'leap', from: a.clone(), to: b.clone(), duration: 0.55 }];
+    if (type === 'n') return [{ kind: 'leap', from: a.clone(), to: b.clone(), duration: 0.7 }];
     const run = distance > 1.6;
-    return [{ kind: 'walk', from: a.clone(), to: b.clone(), run, duration: Math.min(0.9, distance / (run ? 5 : 2.8)) }];
+    return [{ kind: 'walk', from: a.clone(), to: b.clone(), run, duration: Math.min(1.1, distance / (run ? 3.8 : 2)) }];
   };
   if (!strike) return travel(from, to);
 
   const victim = new THREE.Vector2(...squareToXZ(strike.square));
-  const reach = spec.magic ? 1.7 : spec.mount ? 1.0 : 0.8;
+  const reach = spec.heavy ? 1.15 : spec.mounted ? 1.05 : 0.7;
   const gap = from.distanceTo(victim);
   // Stop at fighting distance; a mage already in range casts from where it stands.
   const stand = gap > reach ? victim.clone().lerp(from, reach / gap) : from.clone();
   return [
     ...travel(from, stand),
-    { kind: 'attack', victimId: strike.id, victim, duration: 0.8, struck: false },
+    // A first cut that wounds, then the killing blow.
+    { kind: 'attack', victimId: strike.id, victim, duration: 0.75, struck: false, wound: true },
+    { kind: 'attack', victimId: strike.id, victim, duration: 0.9, struck: false },
     { kind: 'wait', duration: 0.2 },
     ...travel(stand, to),
   ];
@@ -92,12 +93,13 @@ function plan(from, to, type, spec, strike) {
 
 function Warrior({ piece }) {
   const files = useGLTF(URLS, false, true);
-  const gltfs = useMemo(() => Object.fromEntries(MODELS.map((name, i) => [name, files[i]])), [files]);
-  const { scene, clips, spec } = useMemo(() => createWarrior(gltfs, piece.color, piece.type), [gltfs, piece.color, piece.type]);
-
-  const mount = useMemo(() => (spec.mount ? createMount(spec.mount, piece.color) : null), [spec.mount, piece.color]);
-  const size = mount ? mount.riderSize : spec.size;
-  const height = mount ? mount.height : spec.size * 2.75;
+  const gltfs = useMemo(() => Object.fromEntries(UNITS.map((name, i) => [name, files[i]])), [files]);
+  const textures = useTexture(useMemo(() => textureUrls(files), [files]));
+  const { scene, clips, spec } = useMemo(
+    () => createWarrior(gltfs, textures, piece.color, piece.type),
+    [gltfs, textures, piece.color, piece.type],
+  );
+  const { height } = spec;
 
   const root = useRef();
   const body = useRef();
@@ -116,79 +118,46 @@ function Warrior({ piece }) {
     time: 0,
     dying: null, // seconds since the fatal blow
     waiting: 0,
+    flinch: 0,
     gone: piece.captured,
   };
 
-  // Animation playback with smooth cross-fades. For cavalry and elephants the
-  // same calls also drive the animal, and the rider stays seated.
+  // Animation playback with smooth cross-fades. Mounted units have two tracks,
+  // rider and animal, that play the same action side by side.
   const anim = useMemo(() => {
     const mixer = new THREE.AnimationMixer(scene);
-    let current = null;
+    const layers = ['', ...(spec.mounted ? ['mount_'] : [])].map((prefix) => ({ prefix, action: null }));
     let name = '';
-    const gait = { mode: 'idle', time: Math.random() * 10, since: 0, duration: 1, fallen: 0 };
-
-    function start(next, { once = false, duration, fade = 0.15 }) {
-      const clip = THREE.AnimationClip.findByName(clips, next) ?? THREE.AnimationClip.findByName(clips, 'Idle');
-      const action = mixer.clipAction(clip);
-      if (action === current && !once) return;
-      action.reset();
-      action.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, once ? 1 : Infinity);
-      action.clampWhenFinished = once;
-      action.timeScale = duration ? clip.duration / duration : 1;
-      if (!once) action.time = Math.random() * clip.duration; // armies shouldn't breathe in unison
-      if (current && current !== action) action.crossFadeFrom(current, fade, false);
-      action.play();
-      current = action;
-    }
 
     return {
-      play(next, options = {}) {
-        if (next === name && !options.once) return;
+      play(next, { once = false, duration, fade = 0.2 } = {}) {
+        if (next === name && !once) return;
         name = next;
-        if (!mount) return start(next, options);
-
-        const attacking = next === spec.attack;
-        gait.mode = attacking ? 'attack'
-          : next.startsWith('Death') ? 'die'
-            : next === 'Walking_A' ? 'walk'
-              : next === 'Running_A' ? 'run'
-                : next.startsWith('Jump') ? 'jump' : 'idle';
-        gait.since = 0;
-        gait.duration = options.duration ?? 1;
-        if (attacking) start(`Seated_${next}`, options);
-        else if (gait.mode === 'die') start(next, options);
-        else if (next === 'Cheer') start('Seated_Cheer', {});
-        else start('Sit_Chair_Idle', {});
-      },
-      update(delta) {
-        mixer.update(delta);
-        if (!mount) return;
-        gait.time += delta;
-        gait.since += delta;
-        if (gait.mode === 'die') {
-          // The animal keels over onto its side, taking the rider with it.
-          gait.fallen = Math.min(1, gait.fallen + delta / 0.6);
-          const f = gait.fallen * gait.fallen;
-          mount.object.rotation.z = f * 1.45;
-          mount.object.position.y = f * 0.22;
-        } else {
-          mount.pose(gait.mode, gait.time, Math.min(1, gait.since / gait.duration));
+        for (const layer of layers) {
+          const clip = THREE.AnimationClip.findByName(clips, layer.prefix + next);
+          const action = mixer.clipAction(clip);
+          if (action === layer.action && !once) continue;
+          action.reset();
+          action.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, once ? 1 : Infinity);
+          action.clampWhenFinished = once;
+          action.timeScale = duration ? clip.duration / duration : 1;
+          if (!once) action.time = Math.random() * clip.duration; // armies shouldn't breathe in unison
+          if (layer.action && layer.action !== action) action.crossFadeFrom(layer.action, fade, false);
+          action.play();
+          layer.action = action;
         }
       },
+      update: (delta) => mixer.update(delta),
       reset() {
         mixer.stopAllAction();
-        current = null;
+        layers.forEach((layer) => (layer.action = null));
         name = '';
-        gait.mode = 'idle';
-        gait.fallen = 0;
-        mount?.object.rotation.set(0, 0, 0);
-        mount?.object.position.set(0, 0, 0);
       },
     };
-  }, [scene, clips, mount, spec.attack]);
+  }, [scene, clips, spec.mounted]);
 
   useEffect(() => {
-    anim.play('Idle');
+    anim.play('idle');
     return () => anim.reset();
   }, [anim]);
 
@@ -196,22 +165,43 @@ function Warrior({ piece }) {
   useEffect(() => {
     const handle = {
       position: () => state.current.at,
+      hit(fromX, fromZ) {
+        const s = state.current;
+        if (s.dying !== null || s.gone) return;
+        s.flinch = 0.45;
+        bleed(s.at, { x: fromX, y: fromZ }, { amount: 55 });
+        shake(0.05);
+        useGame.getState().play('wound');
+      },
       die(fromX, fromZ) {
         const s = state.current;
         if (s.dying !== null || s.gone) return;
         s.dying = 0;
         s.script = [];
         s.yaw = Math.atan2(fromX - s.at.x, fromZ - s.at.y);
-        anim.play(Math.random() > 0.5 ? 'Death_A' : 'Death_B', { once: true, duration: 1.0, fade: 0.06 });
-        burst([s.at.x, 0.7, s.at.y], KINGDOMS[piece.color].color);
-        burst([s.at.x, 0.8, s.at.y], '#ffd36b');
-        shake(0.09);
-        useGame.getState().play('capture');
+        anim.play(Math.random() > 0.5 ? 'death' : 'death2', { once: true, duration: spec.heavy ? 2 : 1.3, fade: 0.08 });
+        const from = { x: fromX, y: fromZ };
+        bleed(s.at, from, { height: 0.75, amount: 170, spurt: 0.9 });
+        // The pool forms where the body comes to rest, just behind where it stood.
+        const dx = s.at.x - fromX;
+        const dz = s.at.y - fromZ;
+        const away = 0.25 / (Math.hypot(dx, dz) || 1);
+        effects.pools.push({ x: s.at.x + dx * away, z: s.at.y + dz * away, size: spec.mounted ? 1.6 : 1.15 });
+        burst([s.at.x, 0.8, s.at.y], '#ffd36b'); // steel sparks
+        effects.slow = 0.35;
+        shake(0.12);
+        const { play } = useGame.getState();
+        play('capture');
+        if (spec.heavy) play('elephantDie');
+        else {
+          if (spec.mounted) play('horseDie');
+          play('scream');
+        }
       },
     };
     warriors.set(piece.id, handle);
     return () => warriors.delete(piece.id);
-  }, [anim, piece.id, piece.color]);
+  }, [anim, piece.id, spec]);
 
   // New orders: the piece moved, was captured, or came back through undo / new game.
   useEffect(() => {
@@ -226,7 +216,7 @@ function Warrior({ piece }) {
       s.at.set(x, z);
       s.goal.set(x, z);
       anim.reset();
-      anim.play('Idle');
+      anim.play('idle');
       return;
     }
     if (s.goal.x === x && s.goal.y === z) return;
@@ -242,85 +232,96 @@ function Warrior({ piece }) {
   useFrame((_, frameDelta) => {
     const s = state.current;
     const g = root.current;
-    const delta = Math.min(frameDelta, 0.05);
+    // The whole battle slows for a heartbeat on a killing blow.
+    const delta = Math.min(frameDelta, 0.05) * (effects.slow > 0 ? 0.35 : 1);
     g.visible = !s.gone;
     if (s.gone) return;
 
-    let height = 0;
+    let lift = 0;
     let facing = s.yaw;
     const step = s.script[0];
 
     if (s.dying !== null) {
       s.dying += delta;
       // Lie where they fell for a moment, then sink into the board.
-      const sink = Math.max(0, s.dying - 1.4);
-      height = -sink * 0.7;
+      const sink = Math.max(0, s.dying - 4.5);
+      lift = -sink * 0.7;
       if (sink > 1) s.gone = true;
     } else if (step) {
+      if ((step.kind === 'walk' || step.kind === 'leap') && !step.heard) {
+        step.heard = true;
+        // Footsteps stop when the piece arrives.
+        useGame.getState().play(spec.heavy ? 'stomp' : spec.mounted ? 'gallop' : 'march', step.duration);
+      }
       s.time += delta;
       const t = Math.min(1, s.time / step.duration);
 
       if (step.kind === 'walk') {
-        anim.play(step.run ? 'Running_A' : 'Walking_A');
+        anim.play(step.run ? 'run' : 'walk');
         s.at.lerpVectors(step.from, step.to, t);
         facing = yawTo(step.from, step.to);
       } else if (step.kind === 'leap') {
-        if (!step.started) anim.play('Jump_Full_Short', { once: true, duration: step.duration });
-        step.started = true;
+        anim.play('run');
         const e = t * t * (3 - 2 * t);
         s.at.lerpVectors(step.from, step.to, e);
-        height = Math.sin(Math.PI * e) * 1.3;
+        lift = Math.sin(Math.PI * e) * 1.1;
         facing = yawTo(step.from, step.to);
       } else if (step.kind === 'attack') {
         facing = yawTo(s.at, step.victim);
         if (!step.started) {
           step.started = true;
-          anim.play(spec.attack, { once: true, duration: step.duration, fade: 0.12 });
-          if (spec.magic) useGame.getState().play('spell');
-          else useGame.getState().play('swing');
+          anim.play(step.wound ? 'attack' : 'attack2', { once: true, duration: step.duration, fade: 0.12 });
+          // Animals cry out as they charge in.
+          if (step.wound && spec.mounted) useGame.getState().play(spec.heavy ? 'trumpet' : 'neigh');
         }
-        if (!step.struck && t >= (spec.mount ? 0.65 : 0.45)) {
+        if (!step.struck && t >= 0.5) {
           step.struck = true;
           const target = warriors.get(step.victimId);
           const { x: ax, y: az } = s.at;
-          if (spec.magic) {
-            bolt([ax, 1.0, az], [step.victim.x, 0.7, step.victim.y], KINGDOMS[piece.color].magic, () => target?.die(ax, az));
-          } else if (spec.mount === 'elephant') {
-            shake(0.22);
-            burst([step.victim.x, 0.1, step.victim.y], '#c9a77a');
-            target?.die(ax, az);
+          if (step.wound) {
+            target?.hit(ax, az);
           } else {
+            if (spec.heavy) {
+              shake(0.22);
+              burst([step.victim.x, 0.1, step.victim.y], '#c9a77a');
+            }
             target?.die(ax, az);
           }
         }
       } else {
-        anim.play('Idle');
+        anim.play('idle');
         facing = s.yaw;
       }
 
       if (t >= 1) {
         s.script.shift();
         s.time = 0;
-        if (!s.script.length) anim.play('Idle');
+        if (!s.script.length) anim.play('idle');
       }
+    } else if (s.flinch > 0) {
+      s.flinch -= delta;
     } else if (piece.captured) {
       // Brace and face the attacker until the blow arrives.
       const killer = warriors.get(piece.killer);
       if (killer) facing = yawTo(s.at, killer.position());
-      anim.play('Idle_Combat');
+      anim.play('idle');
       s.waiting += delta;
       if (s.waiting > 5) warriors.get(piece.id)?.die(s.at.x, s.at.y);
     } else {
       s.at.set(s.goal.x, s.goal.y);
       facing = rest;
       const { over, checkSquare, turn: toMove, selected } = useGame.getState();
-      if (over && checkSquare && toMove !== piece.color) anim.play('Cheer');
-      else anim.play(selected === piece.square ? 'Idle_Combat' : 'Idle');
+      // The winning army brandishes its weapons.
+      if (over && checkSquare && toMove !== piece.color) anim.play('attack');
+      else anim.play('idle');
+      if (selected === piece.square) lift = 0.08;
     }
 
     s.yaw = turn(s.yaw, facing, 1 - Math.exp(-18 * delta));
-    g.position.set(s.at.x, height, s.at.y);
-    body.current.rotation.y = s.yaw;
+    g.position.set(s.at.x, lift, s.at.y);
+    // A wounded fighter reels back from the cut.
+    const reel = s.flinch > 0 && s.dying === null ? Math.sin((s.flinch / 0.45) * Math.PI) : 0;
+    body.current.rotation.set(-reel * (spec.mounted ? 0.1 : 0.3), s.yaw, 0, 'YXZ');
     extras.current.visible = s.dying === null;
     anim.update(delta);
   });
@@ -328,17 +329,10 @@ function Warrior({ piece }) {
   return (
     <group ref={root} position={[x, 0, z]}>
       <group ref={body} rotation-y={rest}>
-        {mount ? (
-          <>
-            <primitive object={mount.object} dispose={null} />
-            {createPortal(<primitive object={scene} scale={size} position-y={-mount.riderDrop} dispose={null} />, mount.saddle)}
-          </>
-        ) : (
-          <primitive object={scene} scale={size} dispose={null} />
-        )}
+        <primitive object={scene} scale={spec.scale} dispose={null} />
       </group>
       <group ref={extras}>
-        <mesh position-y={0.015} scale={spec.mount ? 1.08 : 0.92} geometry={baseGeometry} material={baseMaterials[piece.color]} raycast={() => null} dispose={null} />
+        <mesh position-y={0.015} scale={spec.mounted ? 1.08 : 0.92} geometry={baseGeometry} material={baseMaterials[piece.color]} raycast={() => null} dispose={null} />
         {showBadges && (
           <sprite position-y={height + 0.12} scale={0.25} material={badge(piece.color, piece.type)} raycast={() => null} dispose={null} />
         )}

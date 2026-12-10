@@ -126,6 +126,9 @@ button.primary, button.primary:hover:not(:disabled) {
 .online .code { font-size: 30px; letter-spacing: 6px; color: var(--accent); user-select: all; }
 .online .error { color: #ff8a9a; }
 .online .live { color: #6ee7a0; }
+.online .audience { display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.1); }
+.online .audience strong { color: var(--accent); letter-spacing: 2px; user-select: all; }
+.online .audience em { font-style: normal; color: #6ee7a0; }
 
 .loading { position: absolute; left: 50%; top: 84px; translate: -50% 0; white-space: nowrap; font-size: 14px; padding: 8px 16px; border-radius: 99px; background: rgba(16, 18, 26, 0.9); }
 .actions { flex-shrink: 0; }
@@ -173,4 +176,16 @@ button.primary, button.primary:hover:not(:disabled) {
   .topbar h1 { font-size: 17px; }
   .status { padding: 7px 12px; font-size: 12px; }
   .hint { display: none; }
+}
+
+.credit {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  opacity: 0.6;
+  text-align: center;
+}
+
+.credit a {
+  color: inherit;
 }
